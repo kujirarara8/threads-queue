@@ -97,7 +97,14 @@ def publish(post, token):
             children.append(item["id"])
         c = call("POST", "me/threads", token, media_type="CAROUSEL", children=",".join(children), text=post["text"])
     wait_ready(c["id"], token)
-    return call("POST", "me/threads_publish", token, creation_id=c["id"])["id"]
+    # 準備完了の直後は「Media Not Found」(code 24 / 4279009) が返ることがあるので、少し待って出し直す
+    for attempt in range(6):
+        try:
+            return call("POST", "me/threads_publish", token, creation_id=c["id"])["id"]
+        except RuntimeError as e:
+            if "4279009" not in str(e) or attempt == 5:
+                raise
+            time.sleep(10)
 
 
 # --- 予約リスト -----------------------------------------------------------
@@ -127,6 +134,12 @@ def validate(q):
             problems.append(f"{pid}: 本文が空")
         elif len(p["text"]) > MAX_TEXT:
             problems.append(f"{pid}: 本文が{len(p['text'])}字（500字まで）")
+        # 制作メモが本文に混ざっていないか（2026-12-20 に「添付順：…png」が
+        # そのまま18本投稿されていたのを見つけて追加）
+        if p.get("text"):
+            for ng in ("添付順", ".png", ".jpg", "出典", "#"):
+                if ng in p["text"]:
+                    problems.append(f"{pid}: 本文に「{ng}」が入っている（投稿しない行のはず）")
         imgs = p.get("images") or []
         if len(imgs) > 20:
             problems.append(f"{pid}: 画像は20枚まで")
